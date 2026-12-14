@@ -15,82 +15,83 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Find ZIP Automatically
+      - name: Find and extract project ZIP
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          mkdir -p "$RUNNER_TEMP/anbarin-source"
-
-          mapfile -t ZIP_FILES < <(
+          mapfile -t zips < <(
             find "$GITHUB_WORKSPACE" \
               -type f -iname '*.zip' \
-              ! -path '*/.git/*' \
-              ! -path '*/.zip-build/*'
+              ! -path '*/.git/*'
           )
 
-          if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: No ZIP file found!"
+          if [ "${#zips[@]}" -eq 0 ]; then
+            echo "ERROR: No ZIP file found."
             exit 1
           fi
 
-          if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
-            echo "ERROR: More than one ZIP file found!"
-            printf '%s\n' "${ZIP_FILES[@]}"
+          if [ "${#zips[@]}" -ne 1 ]; then
+            echo "ERROR: Multiple ZIP files found."
+            printf '%s\n' "${zips[@]}"
             exit 1
           fi
 
-          echo "Found ZIP: ${ZIP_FILES[0]}"
+          mkdir -p "$RUNNER_TEMP/anbarin-source"
+          unzip -q "${zips[0]}" -d "$RUNNER_TEMP/anbarin-source"
 
-          unzip -q "${ZIP_FILES[0]}" \
-            -d "$RUNNER_TEMP/anbarin-source"
-
-      - name: Find Android Project
+      - name: Locate Gradle project
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          mapfile -t WRAPPERS < <(
+          mapfile -t settings < <(
             find "$RUNNER_TEMP/anbarin-source" \
-              -type f -name gradlew
+              -type f \( \
+                -name settings.gradle \
+                -o -name settings.gradle.kts \
+              \)
           )
 
-          if [ "${#WRAPPERS[@]}" -eq 0 ]; then
-            echo "ERROR: gradlew not found!"
+          if [ "${#settings[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly one Gradle settings file."
+            find "$RUNNER_TEMP/anbarin-source" -maxdepth 5 -type f
             exit 1
           fi
 
-          if [ "${#WRAPPERS[@]}" -ne 1 ]; then
-            echo "ERROR: Multiple Android projects found!"
-            exit 1
-          fi
+          project_dir="$(dirname "${settings[0]}")"
+          echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
 
-          PROJECT_DIR="$(dirname "${WRAPPERS[0]}")"
+      - name: Set up Java 17
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v4.2.2
+        with:
+          distribution: temurin
+          java-version: '17'
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@dcd9abb7e0b7e3a1d2b8f5b8b3e7b3e0f3a4a5b6
+        with:
+          packages: ''
 
-          chmod +x "$PROJECT_DIR/gradlew"
-
-          echo "Android project: $PROJECT_DIR"
-
-      - name: Check Java
+      - name: Download Gradle 8.2
         run: |
-          java -version
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          curl -fL https://services.gradle.org/distributions/gradle-8.2-bin.zip \
+            -o "$RUNNER_TEMP/gradle.zip"
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
 
-      - name: Build Debug APK
+      - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          ./gradlew assembleDebug --no-daemon
+          "$RUNNER_TEMP/gradle-8.2/bin/gradle" \
+            --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Anbarin-APK
-          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/**/*.apk
+          path: '**/build/outputs/apk/**/*.apk'
           if-no-files-found: error
           retention-days: 14
