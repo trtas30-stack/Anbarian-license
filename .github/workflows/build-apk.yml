@@ -1,0 +1,96 @@
+name: Build Anbarin APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '**.zip'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Find ZIP Automatically
+        shell: bash
+        run: |
+          set -e
+
+          mkdir -p "$RUNNER_TEMP/anbarin-source"
+
+          mapfile -t ZIP_FILES < <(
+            find "$GITHUB_WORKSPACE" \
+              -type f -iname '*.zip' \
+              ! -path '*/.git/*' \
+              ! -path '*/.zip-build/*'
+          )
+
+          if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: No ZIP file found!"
+            exit 1
+          fi
+
+          if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
+            echo "ERROR: More than one ZIP file found!"
+            printf '%s\n' "${ZIP_FILES[@]}"
+            exit 1
+          fi
+
+          echo "Found ZIP: ${ZIP_FILES[0]}"
+
+          unzip -q "${ZIP_FILES[0]}" \
+            -d "$RUNNER_TEMP/anbarin-source"
+
+      - name: Find Android Project
+        shell: bash
+        run: |
+          set -e
+
+          mapfile -t WRAPPERS < <(
+            find "$RUNNER_TEMP/anbarin-source" \
+              -type f -name gradlew
+          )
+
+          if [ "${#WRAPPERS[@]}" -eq 0 ]; then
+            echo "ERROR: gradlew not found!"
+            exit 1
+          fi
+
+          if [ "${#WRAPPERS[@]}" -ne 1 ]; then
+            echo "ERROR: Multiple Android projects found!"
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "${WRAPPERS[0]}")"
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          chmod +x "$PROJECT_DIR/gradlew"
+
+          echo "Android project: $PROJECT_DIR"
+
+      - name: Check Java
+        run: |
+          java -version
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+
+      - name: Build Debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Anbarin-APK
+          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
